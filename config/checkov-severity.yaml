@@ -1,0 +1,55 @@
+# Baseline severities for Checkov findings.
+#
+# Open-source Checkov doesn't report severities (they come from the Prisma Cloud
+# API), so the gate assigns its own. Anything not listed here falls back to
+# `default`. Consumers can override individual IDs with `severity_overrides` in
+# their .policy-gate.yaml.
+default: MEDIUM
+
+checks:
+  # Network exposure
+  CKV_AWS_24: CRITICAL    # SG ingress 0.0.0.0/0 to port 22
+  CKV_AWS_25: CRITICAL    # SG ingress 0.0.0.0/0 to port 3389
+  CKV_AWS_277: CRITICAL   # SG ingress 0.0.0.0/0 to all ports
+  CKV_GCP_2: CRITICAL     # Firewall SSH from the internet
+  CKV_GCP_3: CRITICAL     # Firewall RDP from the internet
+  CKV_AZURE_9: CRITICAL   # NSG RDP from the internet
+  CKV_AZURE_10: CRITICAL  # NSG SSH from the internet
+
+  # Public data stores
+  CKV_AWS_20: CRITICAL    # S3 bucket public READ ACL
+  CKV_AWS_57: CRITICAL    # S3 bucket public WRITE ACL
+  CKV_AWS_17: CRITICAL    # RDS instance publicly accessible
+  CKV_GCP_28: CRITICAL    # GCS bucket anonymously/publicly accessible
+  CKV_GCP_11: CRITICAL    # Cloud SQL open to the world
+  CKV_AZURE_59: HIGH      # Storage account allows public access
+  CKV_AZURE_190: HIGH     # Storage blobs allow public access
+  CKV2_AWS_6: HIGH        # S3 bucket without a public access block
+  CKV_GCP_60: HIGH        # Cloud SQL has a public IP
+
+  # Credentials and secrets
+  CKV_AWS_41: CRITICAL    # Hardcoded AWS access key in provider
+  CKV_AWS_46: CRITICAL    # Secrets in EC2 user data
+  CKV_AWS_45: CRITICAL    # Secrets in Lambda environment variables
+
+  # Identity
+  CKV_AWS_1: HIGH         # IAM policy document grants "*:*" admin
+  CKV_AWS_62: HIGH        # IAM policy grants "*:*" admin
+  CKV_AWS_355: LOW        # "*" resource for restrictable actions (noisy)
+
+  # Kubernetes control planes
+  CKV_AWS_38: HIGH        # EKS public endpoint open to 0.0.0.0/0
+  CKV_AWS_39: HIGH        # EKS public endpoint enabled
+  CKV_AWS_58: HIGH        # EKS secrets not encrypted with KMS
+  CKV_GCP_18: HIGH        # GKE control plane public
+  CKV_AZURE_6: HIGH       # AKS without API server authorized IP ranges
+
+  # Compute and encryption
+  CKV_AWS_79: HIGH        # EC2 instance metadata service v1 enabled
+  CKV_AWS_3: HIGH         # EBS volume not encrypted
+  CKV_AWS_16: HIGH        # RDS storage not encrypted
+  CKV_AZURE_44: HIGH      # Storage account below TLS 1.2
+
+  # Module pinning: superseded by TPG001/TPG002, which also accept semver tags
+  CKV_TF_1: LOW           # Module source uses a commit hash
+  CKV_TF_2: LOW           # Module source uses a version tag

@@ -1,0 +1,134 @@
+name: Terraform Policy Gate
+description: Gate Terraform changes on Checkov + custom OPA/Rego policies, with severity thresholds and expiring risk exceptions.
+author: rjones18
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  working-directory:
+    description: Terraform directory to scan, relative to the repository root.
+    default: "."
+  config:
+    description: Path to the gate config. Defaults to <working-directory>/.policy-gate.yaml when present.
+    default: ""
+  fail-on:
+    description: Override the config's fail_on threshold (CRITICAL, HIGH, MEDIUM, LOW or NONE).
+    default: ""
+  comment-on-pr:
+    description: Post or update a findings comment on the pull request.
+    default: "true"
+  github-token:
+    description: Token used to comment on the pull request. Needs pull-requests write.
+    default: ${{ github.token }}
+  checkov-version:
+    description: Checkov version to install.
+    default: "3.4.14"
+  conftest-version:
+    description: Conftest version to install.
+    default: "0.71.1"
+
+outputs:
+  result:
+    description: pass or fail
+    value: ${{ steps.gate.outputs.result }}
+  blocking-findings:
+    description: Number of findings at or above the threshold
+    value: ${{ steps.gate.outputs.blocking }}
+  total-findings:
+    description: Number of unexcepted findings
+    value: ${{ steps.gate.outputs.total }}
+  report-path:
+    description: Path to the Markdown report
+    value: ${{ steps.gate.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12"
+        update-environment: false
+      id: python
+
+    - name: Install scanners
+      shell: bash
+      env:
+        PYTHON: ${{ steps.python.outputs.python-path }}
+        CHECKOV_VERSION: ${{ inputs.checkov-version }}
+        CONFTEST_VERSION: ${{ inputs.conftest-version }}
+      run: |
+        set -euo pipefail
+        # Isolated venv so the scanners' dependencies never leak into the caller's job.
+        "$PYTHON" -m venv "$RUNNER_TEMP/policy-gate-venv"
+        "$RUNNER_TEMP/policy-gate-venv/bin/pip" install --quiet --disable-pip-version-check "checkov==${CHECKOV_VERSION}"
+
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64)   platform=Linux_x86_64 ;;
+          Linux-ARM64) platform=Linux_arm64 ;;
+          macOS-X64)   platform=Darwin_x86_64 ;;
+          macOS-ARM64) platform=Darwin_arm64 ;;
+          *) echo "::error::Unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        tarball="conftest_${CONFTEST_VERSION}_${platform}.tar.gz"
+        base="https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}"
+        dl="$(mktemp -d)"
+        curl -fsSL -o "$dl/$tarball" "$base/$tarball"
+        curl -fsSL -o "$dl/checksums.txt" "$base/checksums.txt"
+        (cd "$dl" && grep " ${tarball}\$" checksums.txt | shasum -a 256 -c -)
+        tar -xzf "$dl/$tarball" -C "$RUNNER_TEMP/policy-gate-venv/bin" conftest
+
+    - name: Run policy gate
+      id: gate
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_DIR: ${{ inputs.working-directory }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set +e
+        bin="$RUNNER_TEMP/policy-gate-venv/bin"
+        report="$RUNNER_TEMP/policy-gate-report.md"
+        args=(--dir "$INPUT_DIR" --report "$report" --json "$RUNNER_TEMP/policy-gate-results.json"
+              --checkov "$bin/checkov" --conftest "$bin/conftest")
+        [ -n "$INPUT_CONFIG" ] && args+=(--config "$INPUT_CONFIG")
+        [ -n "$INPUT_FAIL_ON" ] && args+=(--fail-on "$INPUT_FAIL_ON")
+        "$bin/python" "$ACTION_PATH/scripts/policy_gate.py" "${args[@]}"
+        echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+
+    - name: Comment on pull request
+      if: inputs.comment-on-pr == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+        REPORT: ${{ steps.gate.outputs.report }}
+        INPUT_DIR: ${{ inputs.working-directory }}
+      run: |
+        # Update this directory's existing comment instead of adding a new one on every push.
+        export MARKER="<!-- terraform-policy-gate:${INPUT_DIR} -->"
+        upsert() {
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+                 --jq '.[] | select(.body | startswith(env.MARKER)) | .id' | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$REPORT" > /dev/null
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@"$REPORT" > /dev/null
+          fi
+        }
+        # Fork PRs get a read-only token; the job summary still has the full report.
+        upsert || echo "::warning::Could not comment on the PR (read-only token?). See the job summary for the report."
+
+    - name: Enforce result
+      shell: bash
+      env:
+        EXIT_CODE: ${{ steps.gate.outputs.exit_code }}
+      run: |
+        case "$EXIT_CODE" in
+          0) echo "Terraform policy gate passed." ;;
+          1) echo "::error::Terraform policy gate found blocking findings. See the PR comment or job summary."; exit 1 ;;
+          *) echo "::error::Terraform policy gate could not run. See the job summary."; exit 2 ;;
+        esac

@@ -1,0 +1,25 @@
+# Example consumer config. Every field is optional.
+fail_on: HIGH
+
+required_tags: [Owner, Environment]
+
+exceptions:
+  # Active: suppresses the finding until the expiry date.
+  - id: CKV2_AWS_6
+    resource: aws_s3_bucket.logs
+    reason: Public access is blocked at the account level by an SCP
+    ticket: SEC-142
+    expires: 2027-03-31
+
+  # Expired: the finding is enforced again and flagged in the report.
+  - id: CKV_AWS_17
+    resource: aws_db_instance.app
+    reason: Temporary public endpoint for a vendor migration
+    ticket: SEC-118
+    expires: 2026-11-30
+
+  # Unused: matches nothing, so the report suggests removing it.
+  - id: CKV_AWS_20
+    resource: aws_s3_bucket.old_assets
+    reason: Legacy public assets bucket
+    expires: 2027-01-31

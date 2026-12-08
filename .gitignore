@@ -1,0 +1,7 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+__pycache__/
+.venv/
+policy-gate-report.md
+policy-gate-results.json
